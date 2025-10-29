@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""
+SHOSK v1.0 - Self-Healing Operating System Kernel
+Main entry point with boot animation and component orchestration
+
+Developer: Dharan & Project K Team
+A product of Project K - github.com/dharan10
+"""
+
+import os
+import sys
+import time
+import signal
+import argparse
+import threading
+from pathlib import Path
+
+# Add project root to Python path
+project_root = Path(__file__).parent.parent.absolute()
+sys.path.insert(0, str(project_root))
+
+from config import SYSTEM_CONFIG
+from logger import setup_logger, get_colored_logger
+
+# Import SHOSK components
+try:
+    from cli.shosk_shell import SHOSKShell
+    from decision.decision_service import DecisionService
+    from checkpoint.checkpoint_mgr import CRIUCheckpointManager
+    from predictor.infer import SyscallInferenceEngine
+    from predictor.train import SyscallPredictor
+    from collector.collector import SyscallCollector
+except ImportError as e:
+    print(f"Error: Could not import SHOSK components: {e}")
+    print("Please ensure all dependencies are installed and run from the project root.")
+    sys.exit(1)
+
+class SHOSKKernel:
+    """Main SHOSK kernel orchestrator"""
+    
+    def __init__(self, demo_mode: bool = False, debug: bool = False):
+        self.logger = setup_logger(__name__)
+        
+        # Update system config
+        SYSTEM_CONFIG["demo_mode"] = demo_mode
+        SYSTEM_CONFIG["debug_mode"] = debug
+        
+        # Component instances
+        self.decision_service = None
+        self.checkpoint_manager = None
+        self.inference_engine = None
+        self.collector = None
+        self.shell = None
+        
+        # Control
+        self.running = False
+        self.component_threads = []
+        
+        # Setup signal handlers
+        signal.signal(signal.SIGINT, self._signal_handler)
+        signal.signal(signal.SIGTERM, self._signal_handler)
+        
+        self.logger.info(f"SHOSK Kernel initialized (demo_mode={demo_mode}, debug={debug})")
+
+    def _signal_handler(self, signum, frame):
+        """Handle shutdown signals gracefully"""
+        self.logger.info(f"Received signal {signum}, initiating shutdown...")
+        self.shutdown()
+
+    def show_banner(self):
+        """Display SHOSK banner and system information"""
+        banner = """
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                                                                              ║
+║  ███████╗██╗  ██╗ ██████╗ ███████╗██╗  ██╗    ██╗   ██╗ ██╗    ██████╗      ║ 
+║  ██╔════╝██║  ██║██╔═══██╗██╔════╝██║ ██╔╝    ██║   ██║███║   ██╔═══██╗     ║
+║  ███████╗███████║██║   ██║███████╗█████╔╝     ██║   ██║╚██║   ██║   ██║     ║
+║  ╚════██║██╔══██║██║   ██║╚════██║██╔═██╗     ╚██╗ ██╔╝ ██║   ██║   ██║     ║
+║  ███████║██║  ██║╚██████╔╝███████║██║  ██╗     ╚████╔╝  ██║██╗╚██████╔╝     ║
+║  ╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚══════╝╚═╝  ╚═╝      ╚═══╝   ╚═╝╚═╝ ╚═════╝      ║
+║                                                                              ║
+║                Self-Healing Operating System Kernel                         ║
+║                Developer: Dharan & Project K Team                           ║
+║                A product of Project K - github.com/dharan10                 ║
+║                                                                              ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+        System Information:
+        • Version: 1.0.0
+        • Mode: {'DEMO' if SYSTEM_CONFIG['demo_mode'] else 'PRODUCTION'}
+        • Debug: {'ENABLED' if SYSTEM_CONFIG['debug_mode'] else 'DISABLED'}
+        • User: {os.getenv('USER', 'unknown')}
+        • PID: {os.getpid()}
+        • Python: {sys.version.split()[0]}
+        
+        [WARNING] This system provides advanced process monitoring and rollback
+                  capabilities. Use with caution in production environments.
+        """
+        
+        print(banner)
+        
+        # Check permissions
+        if os.geteuid() != 0 and not SYSTEM_CONFIG["demo_mode"]:
+            print("⚠️  WARNING: Running without root privileges. Some features may be limited.")
+            print("   For full functionality, run with: sudo ./shosk")
+        
+        time.sleep(2)
+
+    def initialize_components(self):
+        """Initialize all SHOSK components in proper order"""
+        self.logger.info("Initializing SHOSK components...")
+        
+        init_steps = [
+            ("Checkpoint Manager", self._init_checkpoint_manager),
+            ("AI Inference Engine", self._init_inference_engine), 
+            ("Decision Service", self._init_decision_service),
+            ("Syscall Collector", self._init_collector),
+            ("Interactive Shell", self._init_shell)
+        ]
+        
+        for step_name, init_func in init_steps:
+            try:
+                print(f"[INIT] {step_name}...", end=" ", flush=True)
+                success = init_func()
+                
+                if success:
+                    print("✓")
+                    time.sleep(0.2)
+                else:
+                    print("⚠️  (limited functionality)")
+                    
+            except Exception as e:
+                print(f"✗ ({e})")
+                self.logger.error(f"Failed to initialize {step_name}: {e}")
+                
+                # Don't fail completely in demo mode
+                if not SYSTEM_CONFIG["demo_mode"]:
+                    raise
+
+    def _init_checkpoint_manager(self) -> bool:
+        """Initialize checkpoint manager"""
+        try:
+            self.checkpoint_manager = CRIUCheckpointManager()
+            self.checkpoint_manager.start()
+            return True
+        except Exception as e:
+            self.logger.error(f"Checkpoint manager initialization failed: {e}")
+            return False
+
+    def _init_inference_engine(self) -> bool:
+        """Initialize AI inference engine"""
+        try:
+            self.inference_engine = SyscallInferenceEngine()
+            
+            # Check if model exists
+            model_path = self.inference_engine.config["model_path"]
+            if not model_path.exists() and not SYSTEM_CONFIG["demo_mode"]:
+                self.logger.warning(f"AI model not found at {model_path}")
+                return False
+            
+            # Don't auto-start in demo mode
+            if not SYSTEM_CONFIG["demo_mode"]:
+                self.inference_engine.start()
+            
+            return True
+        except Exception as e:
+            self.logger.error(f"Inference engine initialization failed: {e}")
+            return False
+
+    def _init_decision_service(self) -> bool:
+        """Initialize decision service"""
+        try:
+            self.decision_service = DecisionService()
+            self.decision_service.start()
+            return True
+        except Exception as e:
+            self.logger.error(f"Decision service initialization failed: {e}")
+            return False
+
+    def _init_collector(self) -> bool:
+        """Initialize syscall collector"""
+        try:
+            if os.geteuid() != 0 and not SYSTEM_CONFIG["demo_mode"]:
+                self.logger.warning("eBPF collector requires root privileges")
+                return False
+            
+            self.collector = SyscallCollector()
+            
+            # Don't auto-start collector - it requires explicit activation
+            return True
+        except Exception as e:
+            self.logger.error(f"Collector initialization failed: {e}")
+            return False
+
+    def _init_shell(self) -> bool:
+        """Initialize interactive shell"""
+        try:
+            self.shell = SHOSKShell()
+            return True
+        except Exception as e:
+            self.logger.error(f"Shell initialization failed: {e}")
+            return False
+
+    def start(self):
+        """Start the SHOSK kernel"""
+        if self.running:
+            self.logger.warning("SHOSK kernel already running")
+            return
+        
+        self.logger.info("Starting SHOSK kernel...")
+        self.running = True
+        
+        try:
+            # Show banner
+            self.show_banner()
+            
+            # Initialize components
+            self.initialize_components()
+            
+            print("\n" + "="*60)
+            print("SHOSK v1.0 - Self-Healing Kernel Supervisor Active")
+            print("="*60)
+            
+            # Start shell
+            if self.shell:
+                self.shell.start()
+            else:
+                self.logger.error("Shell not initialized, entering basic mode")
+                self._basic_mode()
+                
+        except KeyboardInterrupt:
+            self.logger.info("Received interrupt signal")
+        except Exception as e:
+            self.logger.error(f"Error starting SHOSK kernel: {e}")
+            raise
+        finally:
+            self.shutdown()
+
+    def _basic_mode(self):
+        """Basic mode without interactive shell"""
+        print("Running in basic mode. Press Ctrl+C to exit.")
+        
+        try:
+            while self.running:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass
+
+    def shutdown(self):
+        """Gracefully shutdown all components"""
+        if not self.running:
+            return
+        
+        self.logger.info("Shutting down SHOSK kernel...")
+        self.running = False
+        
+        print("\n[SHUTDOWN] Stopping SHOSK components...")
+        
+        # Stop components in reverse order
+        components = [
+            ("Interactive Shell", self.shell),
+            ("Syscall Collector", self.collector),
+            ("Decision Service", self.decision_service),
+            ("AI Inference Engine", self.inference_engine),
+            ("Checkpoint Manager", self.checkpoint_manager)
+        ]
+        
+        for name, component in components:
+            if component:
+                try:
+                    print(f"[SHUTDOWN] {name}...", end=" ", flush=True)
+                    component.stop()
+                    print("✓")
+                except Exception as e:
+                    print(f"✗ ({e})")
+                    self.logger.error(f"Error stopping {name}: {e}")
+        
+        print("[SHUTDOWN] SHOSK kernel stopped cleanly")
+
+def train_model():
+    """Train the AI model"""
+    print("Training SHOSK AI model...")
+    
+    try:
+        predictor = SyscallPredictor()
+        
+        # Generate training data
+        sequences, labels = predictor.generate_synthetic_data(10000)
+        
+        # Train model
+        predictor.train(sequences, labels)
+        
+        # Export to ONNX
+        predictor.export_to_onnx()
+        
+        print("Model training completed successfully!")
+        
+    except Exception as e:
+        print(f"Model training failed: {e}")
+        sys.exit(1)
+
+def main():
+    """Main entry point"""
+    parser = argparse.ArgumentParser(
+        description="SHOSK v1.0 - Self-Healing Operating System Kernel",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  sudo ./shosk                    # Start full system (requires root)
+  ./shosk --demo                  # Start in demo mode (safe)
+  ./shosk --train                 # Train AI model
+  ./shosk --debug --demo          # Debug mode with demo
+        """
+    )
+    
+    parser.add_argument(
+        "--demo", 
+        action="store_true", 
+        help="Run in demo mode (safe, no real syscall monitoring)"
+    )
+    
+    parser.add_argument(
+        "--debug", 
+        action="store_true", 
+        help="Enable debug logging"
+    )
+    
+    parser.add_argument(
+        "--train", 
+        action="store_true", 
+        help="Train AI model and exit"
+    )
+    
+    parser.add_argument(
+        "--version", 
+        action="version", 
+        version="SHOSK v1.0.0"
+    )
+    
+    args = parser.parse_args()
+    
+    # Handle training mode
+    if args.train:
+        train_model()
+        return
+    
+    # Check Python version
+    if sys.version_info < (3, 8):
+        print("Error: SHOSK requires Python 3.8 or higher")
+        sys.exit(1)
+    
+    # Check if running as root for production mode
+    if not args.demo and os.geteuid() != 0:
+        print("Warning: SHOSK requires root privileges for full functionality.")
+        print("Use --demo flag for safe demonstration mode.")
+        response = input("Continue anyway? (y/N): ")
+        if response.lower() != 'y':
+            sys.exit(1)
+    
+    # Initialize and start kernel
+    kernel = SHOSKKernel(demo_mode=args.demo, debug=args.debug)
+    
+    try:
+        kernel.start()
+    except KeyboardInterrupt:
+        print("\nShutdown requested by user.")
+    except Exception as e:
+        print(f"Fatal error: {e}")
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()
