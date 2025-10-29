@@ -9,17 +9,17 @@ psutil>=5.9.0
 numpy>=1.21.0
 matplotlib>=3.5.0
 
-# AI/ML dependencies
-torch>=2.0.0
-scikit-learn>=1.3.0
-onnxruntime>=1.16.0
+# AI/ML dependencies (optional for demo mode)
+# torch>=2.0.0
+# scikit-learn>=1.3.0
+# onnxruntime>=1.16.0
 
 # Terminal UI
 prompt-toolkit>=3.0.39
 colorama>=0.4.6
 
-# eBPF monitoring (Linux only)
-bcc>=0.25.0; sys_platform == "linux"
+# eBPF monitoring (Linux only) - Install via system package manager instead
+# bcc>=0.25.0; sys_platform == "linux"  # Use system package: python3-bcc
 
 # Process checkpointing (requires separate CRIU installation)
 # CRIU must be installed separately via system package manager

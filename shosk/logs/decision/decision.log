@@ -1,0 +1,7 @@
+2025-10-29 15:19:37,631 [INFO] decision.decision_service:93: DecisionService initialized
+2025-10-29 15:19:37,631 [INFO] decision.decision_service:106: Starting SHOSK decision service...
+2025-10-29 15:19:37,634 [INFO] decision.decision_service:161: Checkpoint manager initialized
+2025-10-29 15:19:37,634 [INFO] decision.decision_service:176: Starting alert listener...
+2025-10-29 15:19:37,634 [INFO] decision.decision_service:278: Starting decision processing loop
+2025-10-29 15:19:37,635 [INFO] decision.decision_service:122: Decision service started successfully
+2025-10-29 15:19:37,635 [INFO] decision.decision_service:187: Alert server listening on /tmp/shosk_alerts.sock

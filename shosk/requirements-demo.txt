@@ -1,0 +1,9 @@
+# SHOSK v1.0 - Minimal Requirements for Demo Mode
+# Developer: Dharan & Project K Team
+# A product of Project K - github.com/dharan10
+
+# Essential dependencies only
+psutil>=5.9.0
+prompt-toolkit>=3.0.39
+colorama>=0.4.6
+requests>=2.31.0
